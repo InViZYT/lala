@@ -1,5 +1,41 @@
-import time
+import sys
+import subprocess
 import os
+
+def install_dependencies():
+    required_packages = {
+        "playwright": "playwright",
+        "google.genai": "google-genai",
+        "dotenv": "python-dotenv",
+        "requests": "requests"
+    }
+    
+    missing = []
+    for module_name, pip_name in required_packages.items():
+        try:
+            __import__(module_name)
+        except ImportError:
+            missing.append(pip_name)
+            
+    if missing:
+        print(f"Missing dependencies found: {missing}. Installing...")
+        try:
+            req_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "requirements.txt")
+            if os.path.exists(req_file):
+                subprocess.check_call([sys.executable, "-m", "pip", "install", "-r", req_file])
+            else:
+                subprocess.check_call([sys.executable, "-m", "pip", "install"] + missing)
+            
+            print("Installing Playwright browser binaries (Chromium)...")
+            subprocess.check_call([sys.executable, "-m", "playwright", "install", "chromium"])
+            print("Dependencies installed successfully.")
+        except Exception as e:
+            print(f"Error installing dependencies: {e}")
+            sys.exit(1)
+
+install_dependencies()
+
+import time
 import shutil
 from playwright.sync_api import sync_playwright
 from dotenv import load_dotenv
