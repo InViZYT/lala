@@ -82,15 +82,16 @@ def run_monitoring():
             viewport={"width": 1280, "height": 800},
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         )
-        page = context.new_page()
-
         # Login to Facebook (optional, skips if credentials are not in .env)
-        fb_login(page)
+        login_page = context.new_page()
+        fb_login(login_page)
+        login_page.close()
 
         for src in SOURCES:
             print(f"Scraping source: {src['name']}...")
             items = []
             
+            page = context.new_page()
             try:
                 if src["type"] == "paluch":
                     items = scrape_paluch(page)
@@ -104,7 +105,8 @@ def run_monitoring():
                     items = scrape_facebook_page(page, src["url"], src["name"])
             except Exception as scrape_err:
                 print(f"Failed to scrape {src['name']}: {scrape_err}")
-                continue
+            finally:
+                page.close()
 
             print(f"Found {len(items)} items at {src['name']}.")
 
