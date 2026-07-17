@@ -2,6 +2,10 @@ import sys
 import subprocess
 import os
 
+# Set Playwright browser path locally within the workspace directory
+# so that downloaded browsers are persisted and deployed correctly on hosting platforms (like Render)
+os.environ["PLAYWRIGHT_BROWSERS_PATH"] = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".playwright-browsers")
+
 def install_dependencies():
     required_packages = {
         "playwright": "playwright",
@@ -25,12 +29,19 @@ def install_dependencies():
                 subprocess.check_call([sys.executable, "-m", "pip", "install", "-r", req_file])
             else:
                 subprocess.check_call([sys.executable, "-m", "pip", "install"] + missing)
-            
-            print("Installing Playwright browser binaries (Chromium)...")
-            subprocess.check_call([sys.executable, "-m", "playwright", "install", "chromium"])
-            print("Dependencies installed successfully.")
         except Exception as e:
-            print(f"Error installing dependencies: {e}")
+            print(f"Error installing pip packages: {e}")
+            sys.exit(1)
+
+    # Check and download Playwright browser binary if it is missing
+    browser_dir = os.environ["PLAYWRIGHT_BROWSERS_PATH"]
+    if not os.path.exists(browser_dir) or not os.listdir(browser_dir):
+        print("Playwright browser binaries not found. Installing chromium...")
+        try:
+            subprocess.check_call([sys.executable, "-m", "playwright", "install", "chromium"])
+            print("Chromium installed successfully.")
+        except Exception as e:
+            print(f"Error installing chromium: {e}")
             sys.exit(1)
 
 install_dependencies()
