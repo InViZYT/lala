@@ -1,7 +1,7 @@
 import os
 import json
-from google import genai
-from google.genai import types
+import base64
+import requests
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -14,8 +14,6 @@ def evaluate_cat_images(candidate_image_paths: list[str], text_description: str)
         print("GEMINI_API_KEY not found in environment.")
         return {"is_match": False, "confidence": "NONE", "reason": "No API Key"}
 
-    client = genai.Client(api_key=api_key)
-
     # Load reference images
     ref_images = []
     if os.path.exists(TARGET_IMAGES_DIR):
@@ -27,22 +25,38 @@ def evaluate_cat_images(candidate_image_paths: list[str], text_description: str)
         print("No target images found in target_images/ folder.")
         return {"is_match": False, "confidence": "NONE", "reason": "No target images"}
 
-    # Combine images and text prompt
-    contents = []
-    contents.append("Reference images of the lost cat Lala:")
+    parts = []
+    parts.append({"text": "Reference images of the lost cat Lala:"})
     for ref_path in ref_images:
-        with open(ref_path, 'rb') as f:
-            contents.append(types.Part.from_bytes(data=f.read(), mime_type="image/png"))
+        try:
+            with open(ref_path, 'rb') as f:
+                img_data = base64.b64encode(f.read()).decode("utf-8")
+                parts.append({
+                    "inlineData": {
+                        "mimeType": "image/png",
+                        "data": img_data
+                    }
+                })
+        except Exception as e:
+            print(f"Error loading reference image {ref_path}: {e}")
 
-    contents.append("Candidate found cat images for comparison:")
+    parts.append({"text": "Candidate found cat images for comparison:"})
     for cand_path in candidate_image_paths:
         if os.path.exists(cand_path):
-            with open(cand_path, 'rb') as f:
-                # Simple mime type check
-                mime = "image/png" if cand_path.lower().endswith('.png') else "image/jpeg"
-                contents.append(types.Part.from_bytes(data=f.read(), mime_type=mime))
+            try:
+                with open(cand_path, 'rb') as f:
+                    img_data = base64.b64encode(f.read()).decode("utf-8")
+                    mime = "image/png" if cand_path.lower().endswith('.png') else "image/jpeg"
+                    parts.append({
+                        "inlineData": {
+                            "mimeType": mime,
+                            "data": img_data
+                        }
+                    })
+            except Exception as e:
+                print(f"Error loading candidate image {cand_path}: {e}")
 
-    contents.append(f"Candidate Text Description from Shelter/Post: {text_description}")
+    parts.append({"text": f"Candidate Text Description from Shelter/Post: {text_description}"})
 
     prompt = """
     You are a professional animal identification expert. Your task is to determine if a newly found cat matches the lost cat named "Lala" shown in the reference images.
@@ -52,6 +66,7 @@ def evaluate_cat_images(candidate_image_paths: list[str], text_description: str)
     - Color/Pattern: Color-point / Seal-point (creamy white body with dark mask on face, dark ears, dark paws, and dark tail)
     - Eye Color: Bright blue eyes
     - Weight: 2.1 to 3.0 kg (a relatively small cat)
+    - Age: 8 months to 2 years (approx. 8 to 24 months). If the text description indicates the cat is a young kitten (e.g., 1-5 months) or an older adult cat (3+ years), it is NOT a match.
     - Key distinguishing features: Folded ears close to the head, light body, dark points, blue eyes.
     - Possible signs of surgery: Shaved fur on belly/legs/neck, stitches, medical bandages, pet suit, or a plastic cone collar.
 
@@ -63,17 +78,31 @@ def evaluate_cat_images(candidate_image_paths: list[str], text_description: str)
       "reason": "Explain your detailed reasoning. Mention specific visual matching/mismatching attributes such as ears (folded vs straight), fur pattern, eye color, or presence of medical accessories/shaved areas."
     }
     """
-    contents.append(prompt)
+    parts.append({"text": prompt})
+
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent"
+    headers = {
+        "Content-Type": "application/json",
+        "X-goog-api-key": api_key
+    }
+    payload = {
+        "contents": [{
+            "parts": parts
+        }],
+        "generationConfig": {
+            "responseMimeType": "application/json"
+        }
+    }
 
     try:
-        response = client.models.generate_content(
-            model='gemini-1.5-flash',
-            contents=contents,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json"
-            )
-        )
-        result = json.loads(response.text)
+        response = requests.post(url, headers=headers, json=payload)
+        if response.status_code != 200:
+            print(f"Error from Gemini API: {response.status_code} - {response.text}")
+            return {"is_match": False, "confidence": "NONE", "reason": f"API error status {response.status_code}"}
+        
+        resp_json = response.json()
+        text_response = resp_json["candidates"][0]["content"]["parts"][0]["text"]
+        result = json.loads(text_response)
         return result
     except Exception as e:
         print(f"Error during Gemini API call: {e}")
