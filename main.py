@@ -48,6 +48,9 @@ install_dependencies()
 
 import time
 import shutil
+import threading
+import http.server
+import socketserver
 from playwright.sync_api import sync_playwright
 from dotenv import load_dotenv
 
@@ -171,6 +174,121 @@ def run_monitoring():
         browser.close()
         clean_temp_dir()
         print("Monitoring run completed successfully.")
+# Global status tracking variables
+last_run_time = "Never"
+last_run_status = "Not started"
+is_running_monitor = False
+
+class StatusHandler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        html = f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <title>Lala Shelter Monitor</title>
+            <style>
+                body {{
+                    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+                    max-width: 600px;
+                    margin: 40px auto;
+                    padding: 0 20px;
+                    line-height: 1.6;
+                    background: #f0f2f5;
+                    color: #1c1e21;
+                }}
+                .card {{
+                    background: white;
+                    padding: 30px;
+                    border-radius: 12px;
+                    box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+                }}
+                h1 {{
+                    color: #1877f2;
+                    margin-top: 0;
+                }}
+                .status {{
+                    font-weight: bold;
+                    padding: 4px 8px;
+                    border-radius: 4px;
+                }}
+                .active {{
+                    background: #e7f3ff;
+                    color: #1877f2;
+                }}
+                .success {{
+                    color: #2bbf5a;
+                }}
+                .error {{
+                    color: #f02849;
+                }}
+                hr {{
+                    border: 0;
+                    border-top: 1px solid #e4e6eb;
+                    margin: 20px 0;
+                }}
+            </style>
+        </head>
+        <body>
+            <div class="card">
+                <h1>Lala Cat Shelter Monitor</h1>
+                <p>Monitor Status: <span class="status active">Active & Running</span></p>
+                <p>Last check completed: <strong>{last_run_time}</strong></p>
+                <p>Last run status: <strong class="{"success" if "Success" in last_run_status else "error" if last_run_status != "Not started" else ""}">{last_run_status}</strong></p>
+                <hr>
+                <p style="font-size: 0.9em; color: #606770;">The monitor runs periodically in the background to check Polish animal shelters for Lala.</p>
+            </div>
+        </body>
+        </html>
+        """
+        self.wfile.write(html.encode("utf-8"))
+
+def start_http_server(port):
+    handler = StatusHandler
+    socketserver.TCPServer.allow_reuse_address = True
+    try:
+        with socketserver.TCPServer(("", port), handler) as httpd:
+            print(f"Serving HTTP status page on port {port}...")
+            httpd.serve_forever()
+    except Exception as e:
+        print(f"Failed to start HTTP server: {e}")
+
+def monitor_loop():
+    global last_run_time, last_run_status, is_running_monitor
+    
+    interval = int(os.getenv("MONITOR_INTERVAL_SECONDS", "1800")) # Default 30 mins
+    
+    # Wait a few seconds for the HTTP server to bind and start before starting first run
+    time.sleep(5)
+    
+    while True:
+        if is_running_monitor:
+            time.sleep(10)
+            continue
+            
+        is_running_monitor = True
+        try:
+            print("Starting background monitoring run...")
+            run_monitoring()
+            last_run_time = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
+            last_run_status = "Success"
+        except Exception as e:
+            print(f"Error during background monitoring run: {e}")
+            last_run_status = f"Error: {e}"
+        finally:
+            is_running_monitor = False
+            
+        print(f"Monitoring run completed. Sleeping for {interval} seconds...")
+        time.sleep(interval)
 
 if __name__ == "__main__":
-    run_monitoring()
+    port = int(os.environ.get("PORT", "10000"))
+    
+    # Start monitor thread
+    monitor_thread = threading.Thread(target=monitor_loop, daemon=True)
+    monitor_thread.start()
+    
+    # Start HTTP server on main thread to keep process alive and listen on port
+    start_http_server(port)
